@@ -6,7 +6,7 @@ on:
       DEVICE_TREE:
         description: 'Custom Recovery Tree'
         required: true
-        default: 'https://github.com/KPR-MAN/android_device_xiaomi_lake'
+        default: 'https://github.com/Halk56855/android_device_xiaomi_lake_TWRP.git'
       DEVICE_TREE_BRANCH:
         description: 'Custom Recovery Tree Branch'
         required: true
@@ -26,7 +26,6 @@ env:
   DEVICE_NAME: lake
   MAKEFILE_NAME: twrp_lake
   BUILD_TARGET: vendorboot
-  # دعم وتوافق الأجهزة المشتركة (Unified Lake Devices)
   FOX_TARGET_DEVICES: 'lake,pond,redmi14c,pococ75,redmia3pro'
   SUPPORTED_DEVICES_LABEL: 'Redmi 14C 4G / POCO C75 4G / Redmi A3 Pro (lake)'
 
@@ -82,17 +81,52 @@ jobs:
           git clone --depth=1 "${{ inputs.DEVICE_TREE }}" -b "${{ inputs.DEVICE_TREE_BRANCH }}" "./$DEVICE_PATH"
           echo "COMMIT_ID=$(git -C "$DEVICE_PATH" rev-parse HEAD)" >> $GITHUB_ENV
 
-      - name: Inject Unified Device Definitions & Compatibility Fixes
+      - name: Inject Unified Device Definitions & Multi-Touch Drivers Fix
         run: |
           cd "$ORANGEFOX_ROOT/$DEVICE_PATH"
 
-          # التأكد من وجود سطر TARGET_OTA_ASSERT_DEVICE مع دعم كل الأسماء الرمزية والتجارية
+          # 1) إضافة تعريفات جميع الأجهزة المتوافقة في BoardConfig.mk
           if [ -f "BoardConfig.mk" ]; then
             sed -i '/TARGET_OTA_ASSERT_DEVICE/d' BoardConfig.mk
             echo 'TARGET_OTA_ASSERT_DEVICE := lake,pond,redmi14c,pococ75,redmia3pro,2409BRN2CA,2409BRN2CY,2409BRN2CL,2409BRN2CG,2410FPCC5G,24116RNC1I' >> BoardConfig.mk
           fi
 
-          # تحسين متغيرات OrangeFox للتوافق مع الأجهزة الموحدة (vendorsetup.sh أو ملف الإعدادات)
+          # 2) فحص وتفعيل تعريفات اللمس (ft8057m_spi.ko + ft8057p_spi.ko) تلقائياً
+          MOD_DIR="recovery/root/lib/modules"
+          INIT_RC="recovery/root/init.recovery.mt6768.rc"
+
+          if [ -d "$MOD_DIR" ]; then
+            echo "=== Touch modules found in $MOD_DIR ==="
+            ls -la "$MOD_DIR" | grep -iE "ft8057|touch|lct_tp" || true
+
+            # تحديث modules.load.recovery إن وُجد
+            if [ -f "$MOD_DIR/modules.load.recovery" ]; then
+              for ko in ft8057m_spi.ko ft8057p_spi.ko lct_tp.ko xiaomi_touch.ko; do
+                if [ -f "$MOD_DIR/$ko" ]; then
+                  grep -qxF "$ko" "$MOD_DIR/modules.load.recovery" || echo "$ko" >> "$MOD_DIR/modules.load.recovery"
+                fi
+              done
+            fi
+
+            # إضافة أمر insmod لملف ft8057p_spi.ko داخل init.recovery.mt6768.rc إن كان الملف موجوداً
+            if [ -f "$INIT_RC" ] && [ -f "$MOD_DIR/ft8057p_spi.ko" ]; then
+              if ! grep -q "ft8057p_spi.ko" "$INIT_RC"; then
+                if grep -q "ft8057m_spi.ko" "$INIT_RC"; then
+                  sed -i '/ft8057m_spi.ko/a \    insmod /lib/modules/ft8057p_spi.ko' "$INIT_RC"
+                else
+                  cat << 'EOF' >> "$INIT_RC"
+
+          on boot
+              insmod /lib/modules/ft8057p_spi.ko
+              chmod 0666 /dev/input/event*
+          EOF
+                fi
+                echo "=== Injected ft8057p_spi.ko into $INIT_RC ==="
+              fi
+            fi
+          fi
+
+          # 3) إنشاء إعدادات OrangeFox الموحدة
           cat << 'EOF' > fox_unified_lake.sh
           export FOX_BUILD_DEVICE="lake"
           export TARGET_DEVICE_ALT="lake,pond,redmi14c,pococ75,redmia3pro"
@@ -112,9 +146,9 @@ jobs:
           export OF_NO_ADDITIONAL_MIUI_PROPS_CHECK=1
           EOF
 
-          # ربط أسماء الأجهزة في ملف twrp_lake.mk إن لم تكن مضافة
+          # 4) تحسين هوية الجهاز في twrp_lake.mk
           if [ -f "${MAKEFILE_NAME}.mk" ]; then
-            if ! grep -q "PRODUCT_SYSTEM_NAME" "${MAKEFILE_NAME}.mk"; then
+            if ! grep -q "PRODUCT_MODEL" "${MAKEFILE_NAME}.mk"; then
               echo '' >> "${MAKEFILE_NAME}.mk"
               echo '# Unified device identity compatibility' >> "${MAKEFILE_NAME}.mk"
               echo 'PRODUCT_BRAND := Xiaomi' >> "${MAKEFILE_NAME}.mk"
