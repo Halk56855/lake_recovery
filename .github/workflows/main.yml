@@ -1,0 +1,199 @@
+name: OrangeFox [OFRP] lake (Redmi 14C / POCO C75 / Redmi A3 Pro)
+
+on:
+  workflow_dispatch:
+    inputs:
+      DEVICE_TREE:
+        description: 'Custom Recovery Tree'
+        required: true
+        default: 'https://github.com/KPR-MAN/android_device_xiaomi_lake'
+      DEVICE_TREE_BRANCH:
+        description: 'Custom Recovery Tree Branch'
+        required: true
+        default: 'fox_12.1'
+      BUILD_VARIANT:
+        description: 'Build Variant (eng / userdebug)'
+        required: true
+        type: choice
+        options:
+          - eng
+          - userdebug
+        default: 'eng'
+
+env:
+  MANIFEST_BRANCH: '12.1'
+  DEVICE_PATH: device/xiaomi/lake
+  DEVICE_NAME: lake
+  MAKEFILE_NAME: twrp_lake
+  BUILD_TARGET: vendorboot
+  # دعم وتوافق الأجهزة المشتركة (Unified Lake Devices)
+  FOX_TARGET_DEVICES: 'lake,pond,redmi14c,pococ75,redmia3pro'
+  SUPPORTED_DEVICES_LABEL: 'Redmi 14C 4G / POCO C75 4G / Redmi A3 Pro (lake)'
+
+jobs:
+  build:
+    name: Build OFRP (lake) by ${{ github.actor }}
+    runs-on: ubuntu-22.04
+    if: github.event.repository.owner.id == github.event.sender.id
+    env:
+      ORANGEFOX_ROOT: ${{ github.workspace }}/OrangeFox/fox_12.1
+      OUTPUT_DIR: ${{ github.workspace }}/OrangeFox/fox_12.1/out/target/product/lake
+    permissions:
+      contents: write
+    steps:
+      - name: Check Out
+        uses: actions/checkout@v4
+
+      - name: Cleanup
+        uses: rokibhasansagar/slimhub_actions@main
+
+      - name: Set Swap Space
+        uses: pierotofy/set-swap-space@master
+        with:
+          swap-size-gb: 14
+
+      - name: Build Environment
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y aria2 python3 python-is-python3
+          git clone --depth=1 https://gitlab.com/OrangeFox/misc/scripts.git
+          cd scripts
+          sudo bash setup/android_build_env.sh
+
+      - name: Setup ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          max-size: "12G"
+
+      - name: Set-up Manifest
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/OrangeFox"
+          cd "$GITHUB_WORKSPACE/OrangeFox"
+          git config --global user.name "${{ github.actor }}"
+          git config --global user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
+          git clone --depth=1 https://gitlab.com/OrangeFox/sync.git -b master
+          cd sync
+          ./orangefox_sync.sh --branch "$MANIFEST_BRANCH" --path "$ORANGEFOX_ROOT"
+
+      - name: Clone Device Tree
+        run: |
+          cd "$ORANGEFOX_ROOT"
+          rm -rf "./$DEVICE_PATH"
+          git clone --depth=1 "${{ inputs.DEVICE_TREE }}" -b "${{ inputs.DEVICE_TREE_BRANCH }}" "./$DEVICE_PATH"
+          echo "COMMIT_ID=$(git -C "$DEVICE_PATH" rev-parse HEAD)" >> $GITHUB_ENV
+
+      - name: Inject Unified Device Definitions & Compatibility Fixes
+        run: |
+          cd "$ORANGEFOX_ROOT/$DEVICE_PATH"
+
+          # التأكد من وجود سطر TARGET_OTA_ASSERT_DEVICE مع دعم كل الأسماء الرمزية والتجارية
+          if [ -f "BoardConfig.mk" ]; then
+            sed -i '/TARGET_OTA_ASSERT_DEVICE/d' BoardConfig.mk
+            echo 'TARGET_OTA_ASSERT_DEVICE := lake,pond,redmi14c,pococ75,redmia3pro,2409BRN2CA,2409BRN2CY,2409BRN2CL,2409BRN2CG,2410FPCC5G,24116RNC1I' >> BoardConfig.mk
+          fi
+
+          # تحسين متغيرات OrangeFox للتوافق مع الأجهزة الموحدة (vendorsetup.sh أو ملف الإعدادات)
+          cat << 'EOF' > fox_unified_lake.sh
+          export FOX_BUILD_DEVICE="lake"
+          export TARGET_DEVICE_ALT="lake,pond,redmi14c,pococ75,redmia3pro"
+          export OF_MAINTAINER="Unofficial (${{ github.actor }})"
+          export OF_USE_MAGISKBOOT=1
+          export OF_USE_MAGISKBOOT_FOR_ALL_PATCHES=1
+          export OF_DONT_PATCH_ENCRYPTED_DEVICE=1
+          export OF_NO_RELOAD_AFTER_DECRYPTION=1
+          export OF_FIX_DECRYPTION_ON_DATA_MEDIA=1
+          export OF_SUPPORT_ALL_BLOCK_OTA_UPDATES=1
+          export OF_FIX_OTA_UPDATE_MANUAL_FLASH_ERROR=1
+          export OF_SKIP_MULTIUSER_FOLDERS_BACKUP=1
+          export OF_FLASHLIGHT_ENABLE=1
+          export FOX_ENABLE_APP_MANAGER=1
+          export FOX_VIRTUAL_AB_DEVICE=1
+          export OF_DYNAMIC_FULL_SIZE=9126805504
+          export OF_NO_ADDITIONAL_MIUI_PROPS_CHECK=1
+          EOF
+
+          # ربط أسماء الأجهزة في ملف twrp_lake.mk إن لم تكن مضافة
+          if [ -f "${MAKEFILE_NAME}.mk" ]; then
+            if ! grep -q "PRODUCT_SYSTEM_NAME" "${MAKEFILE_NAME}.mk"; then
+              echo '' >> "${MAKEFILE_NAME}.mk"
+              echo '# Unified device identity compatibility' >> "${MAKEFILE_NAME}.mk"
+              echo 'PRODUCT_BRAND := Xiaomi' >> "${MAKEFILE_NAME}.mk"
+              echo 'PRODUCT_MODEL := Redmi 14C / POCO C75 / Redmi A3 Pro' >> "${MAKEFILE_NAME}.mk"
+            fi
+          fi
+
+      - name: Patch OrangeFox (on-demand /data size walk for fast startup)
+        continue-on-error: true
+        run: |
+          if [ -f "$GITHUB_WORKSPACE/tools/patch_ofox_datawalk.py" ]; then
+            python3 "$GITHUB_WORKSPACE/tools/patch_ofox_datawalk.py" "$ORANGEFOX_ROOT/bootable/recovery"
+          else
+            echo "::notice::Patch script not found, skipping."
+          fi
+
+      - name: Building OrangeFox
+        run: |
+          cd "$ORANGEFOX_ROOT"
+          set +e
+          export USE_CCACHE=1
+          export CCACHE_EXEC=/usr/bin/ccache
+          export CCACHE_DIR="$HOME/.ccache"
+          export LC_ALL=C
+
+          # تعطيل sandbox في Soong لتفادي أخطاء بيئة GitHub Actions
+          sed -i 's/return sandboxConfig\.working/return false/g' build/soong/ui/build/sandbox_linux.go
+
+          # تحميل إعدادات التوافق الموحدة قبل envsetup.sh
+          source "$ORANGEFOX_ROOT/$DEVICE_PATH/fox_unified_lake.sh"
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export FOX_BUILD_TYPE="Unofficial"
+
+          source build/envsetup.sh
+          set -e
+          lunch ${MAKEFILE_NAME}-${{ inputs.BUILD_VARIANT }} && mka adbd ${BUILD_TARGET}image
+
+      - name: Set Build Date
+        run: echo "BUILD_DATE=$(TZ=UTC date +%Y%m%d)" >> $GITHUB_ENV
+
+      - name: Check if the recovery exists
+        if: always()
+        run: |
+          img_file=$(find "$OUTPUT_DIR" -maxdepth 1 -name "OrangeFox*.img" -print -quit)
+          [ -z "$img_file" ] && img_file="$OUTPUT_DIR/vendor_boot.img"
+          zip_file=$(find "$OUTPUT_DIR" -maxdepth 1 -name "OrangeFox*.zip" -print -quit)
+
+          if [ -f "$img_file" ]; then
+              echo "CHECK_IMG_IS_OK=true" >> $GITHUB_ENV
+              echo "MD5_IMG=$(md5sum "$img_file" | cut -d ' ' -f 1)" >> $GITHUB_ENV
+          else
+              echo "::warning::No vendor_boot image in the out directory."
+          fi
+
+          if [ -f "$zip_file" ]; then
+              echo "MD5_ZIP=$(md5sum "$zip_file" | cut -d ' ' -f 1)" >> $GITHUB_ENV
+          else
+              echo "MD5_ZIP=N/A" >> $GITHUB_ENV
+              echo "::warning::The zip file isn't present"
+          fi
+
+      - name: Upload to Release
+        if: env.CHECK_IMG_IS_OK == 'true'
+        uses: softprops/action-gh-release@master
+        with:
+          files: |
+            ${{ env.OUTPUT_DIR }}/OrangeFox*.img
+            ${{ env.OUTPUT_DIR }}/vendor_boot.img
+            ${{ env.OUTPUT_DIR }}/OrangeFox*.zip
+            ${{ env.OUTPUT_DIR }}/ramdisk-recovery.*
+          name: Unofficial OrangeFox for lake (Redmi 14C / POCO C75 / A3 Pro) // ${{ env.BUILD_DATE }}
+          tag_name: ${{ github.run_id }}
+          body: |
+            **Build:** `fox_${{ env.MANIFEST_BRANCH }}` (${{ inputs.BUILD_VARIANT }})
+            **Supported Devices:** ${{ env.SUPPORTED_DEVICES_LABEL }}
+            **Target Devices Assert:** `${{ env.FOX_TARGET_DEVICES }}`
+            **Device Tree:** [${{ inputs.DEVICE_TREE }}/tree/${{ inputs.DEVICE_TREE_BRANCH }}](${{ inputs.DEVICE_TREE }}/tree/${{ inputs.DEVICE_TREE_BRANCH }})
+            **Commit:** [${{ env.COMMIT_ID }}](${{ inputs.DEVICE_TREE }}/commit/${{ env.COMMIT_ID }})
+            **MD5 (img):** `${{ env.MD5_IMG }}`
+            **MD5 (zip):** `${{ env.MD5_ZIP }}`
+          prerelease: false
+          make_latest: true
