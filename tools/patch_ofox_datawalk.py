@@ -31,11 +31,11 @@ rsub("partition.cpp", r"(\nbool TWPartition::Update_Size\(bool Display_Error\) \
      r"\nbool TWPartition::Full_Data_Walk = false;\n\1")
 # /data (Has_Data_Media) branch: keep the statfs Used, walk only on demand
 rsub("partition.cpp",
-     r"(\} else \{\n)([ \t]*)Used = backup_exclusions\.Get_Folder_Size\(Mount_Point\);\n([ \t]*Backup_Size = Used;\n[ \t]*int bak)",
+     r"(\} else \{\s*\n)([ \t]*)Used\s*=\s*backup_exclusions\.Get_Folder_Size\(Mount_Point\);\s*\n([ \t]*Backup_Size\s*=\s*Used;)",
      r"\1\2if (Full_Data_Walk)\n\2\tUsed = backup_exclusions.Get_Folder_Size(Mount_Point);\n\3")
 # /storage branch: same
 rsub("partition.cpp",
-     r"(\) \{\n)([ \t]*)Used = backup_exclusions\.Get_Folder_Size\(Mount_Point\);\n([ \t]*Backup_Size = Used;\n)",
+     r"(\) \{\s*\n)([ \t]*)Used\s*=\s*backup_exclusions\.Get_Folder_Size\(Mount_Point\);\s*\n([ \t]*Backup_Size\s*=\s*Used;)",
      r"\1\2if (Full_Data_Walk)\n\2\tUsed = backup_exclusions.Get_Folder_Size(Mount_Point);\n\3")
 # GUI "refreshsizes" (Backup page) -> exact walk
 rsub("gui/action.cpp",
