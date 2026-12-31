@@ -71,14 +71,10 @@ jobs:
         git clone --depth=1 "${{ inputs.DEVICE_TREE }}" -b "${{ inputs.DEVICE_TREE_BRANCH }}" "./$DEVICE_PATH"
         echo "COMMIT_ID=$(git -C "$DEVICE_PATH" rev-parse HEAD)" >> $GITHUB_ENV
 
-    - name: Ensure Multi-Touch (ft8057m + ft8057p) in init.recovery.touch.rc
+    - name: Verify Touch Modules Exist
       run: |
         cd "$ORANGEFOX_ROOT/$DEVICE_PATH"
-        TOUCH_RC=$(find recovery/root -name "init.recovery.touch.rc" | head -n 1)
-        if [ -n "$TOUCH_RC" ] && ! grep -q "ft8057p_spi.ko" "$TOUCH_RC"; then
-          sed -i '/ft8057m_spi.ko/a \    insmod /lib/modules/ft8057p_spi.ko' "$TOUCH_RC"
-          echo "=== Added ft8057p_spi.ko to $TOUCH_RC ==="
-        fi
+        ls -la recovery/root/lib/modules/*.ko
 
     - name: Patch OrangeFox (on-demand /data size walk for fast startup)
       continue-on-error: true
@@ -145,7 +141,7 @@ jobs:
         body: |
           Build: fox_${{ env.MANIFEST_BRANCH }}
           Device: [Device Tree/Branch](${{ inputs.DEVICE_TREE }}/tree/${{ inputs.DEVICE_TREE_BRANCH }})
-          Commit: [${{ env.COMMIT_ID }}](${{ inputs.DEVICE_TREE }}/commit/${{ env.COMMIT_ID }})
+          Commit: [${{ env.COMMIT_ID }}](${{ inputs.DEVICE_TREE }}/commit/${{ inputs.COMMIT_ID }})
           MD5 (img): ${{ env.MD5_IMG }}
           MD5 (zip): ${{ env.MD5_ZIP }}
         prerelease: false
